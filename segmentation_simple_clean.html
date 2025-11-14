@@ -1,0 +1,162 @@
+
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Сегментация клиентов — простая версия</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root{--border:#e5e7eb;--muted:#6b7280}
+    body{background:#f8fafc;color:#0f172a}
+    .card{background:#fff;border:1px solid var(--border);border-radius:14px;padding:14px}
+    table{width:100%;border-collapse:collapse;font-size:14px}
+    th,td{border-bottom:1px solid var(--border);padding:6px 8px;text-align:right;vertical-align:middle}
+    th:first-child,td:first-child{text-align:left}
+    input[type="number"],input[type="text"]{
+      width:100%;border:1px solid var(--border);border-radius:10px;padding:4px 8px;font-size:14px
+    }
+    .iconbtn{cursor:pointer;border:1px solid var(--border);border-radius:10px;padding:6px 10px;background:#fff}
+    .iconbtn:hover{background:#f3f4f6}
+    .muted{color:var(--muted)}
+    .treemap{border:1px dashed var(--border);border-radius:12px;overflow:hidden;background:#ffffff; min-height:150px}
+    .seg{display:flex;align-items:center;justify-content:center;font-size:12px;height:120px}
+    .seg small{opacity:.9}
+    .grid-2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+    @media (max-width: 1200px){ .grid-2{grid-template-columns:1fr} }
+  </style>
+</head>
+<body>
+<div class="max-w-[1200px] mx-auto p-4 space-y-4">
+  <header class="flex items-center justify-between flex-wrap gap-3">
+    <h1 class="text-2xl md:text-3xl font-bold">Сегментация клиентов</h1>
+    <button id="addRowHeader" class="iconbtn">+ Сегмент</button>
+  </header>
+
+  <div class="card">
+    <div class="muted text-sm mb-2">Заполните число клиентов и LTV для каждого сегмента.</div>
+    <table id="tbl">
+      <thead>
+        <tr class="text-sm">
+          <th style="min-width:160px">Сегмент</th>
+          <th>Клиенты, шт</th>
+          <th>LTV/клиент</th>
+          <th>Доход (LTV)</th>
+          <th><span class="muted">Действия</span></th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+      <tfoot>
+        <tr class="font-medium">
+          <td>ИТОГО</td>
+          <td id="tClients"></td>
+          <td>—</td>
+          <td id="tRevenue"></td>
+          <td></td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <h2 class="font-semibold mb-2">Доли сегментов — по числу клиентов</h2>
+      <div id="mapClientsNow" class="treemap"></div>
+    </div>
+
+    <div class="card">
+      <h2 class="font-semibold mb-2">Доли сегментов — по сумме LTV</h2>
+      <div id="mapMoneyNow" class="treemap"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+function num(v){ if(v==null) return 0; v=(''+v).replace(/[^0-9.,-]/g,'').replace(',', '.'); const n=Number(v); return Number.isFinite(n)?n:0; }
+function sum(a){ return a.reduce((p,c)=>p+c,0) }
+
+const palette = ['#22c55e','#3b82f6','#f59e0b','#ef4444','#a855f7','#14b8a6','#eab308','#f97316','#06b6d4','#84cc16','#d946ef','#10b981'];
+
+const rowsEl = document.getElementById('rows');
+const addBtn = document.getElementById('addRowHeader');
+
+function makeRow(data){
+  const tr = document.createElement('tr');
+  tr.innerHTML = `
+    <td><input type="text" class="name" value="${data.name||''}" /></td>
+    <td><input type="number" class="clients" min="0" step="1" value="${data.clients||0}" /></td>
+    <td><input type="number" class="ltv" min="0" step="1" value="${data.ltv||0}" /></td>
+    <td class="rev nowrap">—</td>
+    <td class="nowrap">
+        <button class="iconbtn addBelow">+</button>
+        <button class="iconbtn delRow">×</button>
+    </td>
+  `;
+  tr.querySelectorAll('input').forEach(i=>i.addEventListener('input', recalcAll));
+  tr.querySelector('.addBelow').addEventListener('click', ()=>{ tr.insertAdjacentElement('afterend', makeRow({name:'Новый сегмент', clients:0, ltv:0})); recalcAll(); });
+  tr.querySelector('.delRow').addEventListener('click', ()=>{ tr.remove(); recalcAll(); });
+  return tr;
+}
+
+// Default segments
+[
+  {name:'Лояльные', clients:220, ltv:19000},
+  {name:'Отток', clients:300, ltv:8000},
+  {name:'Риск', clients:250, ltv:9000},
+  {name:'Дрейфующие', clients:400, ltv:11000},
+  {name:'Новички', clients:500, ltv:12000},
+].forEach(s=>rowsEl.appendChild(makeRow(s)));
+
+addBtn.addEventListener('click', ()=>{ rowsEl.appendChild(makeRow({name:'Новый сегмент', clients:0, ltv:0})); recalcAll(); });
+
+function readData(){
+  const data = [];
+  rowsEl.querySelectorAll('tr').forEach((tr,i)=>{
+    const name = tr.querySelector('.name').value.trim() || `Сегмент ${i+1}`;
+    const clients = num(tr.querySelector('.clients').value);
+    const ltv = num(tr.querySelector('.ltv').value);
+    const revenue = clients * ltv;
+    tr.querySelector('.rev').textContent = revenue.toLocaleString();
+    data.push({name, clients, ltv, revenue, color: palette[i % palette.length]});
+  });
+  return data;
+}
+
+function renderTotals(data){
+  const tClients = sum(data.map(d=>d.clients));
+  const tRev = sum(data.map(d=>d.revenue));
+  document.getElementById('tClients').textContent = tClients.toLocaleString();
+  document.getElementById('tRevenue').textContent = tRev.toLocaleString();
+}
+
+function renderTreemap(containerId, arr, total, labelKey, valueKey){
+  const box = document.getElementById(containerId);
+  box.innerHTML = '';
+  if (total<=0){ box.innerHTML = '<div class="muted text-sm p-3">Нет данных</div>'; return; }
+  const wrap = document.createElement('div');
+  wrap.style.display='flex'; wrap.style.width='100%'; wrap.style.gap='6px';
+  arr.forEach(d=>{
+    const v = d[valueKey];
+    const w = (v/total*100);
+    const seg = document.createElement('div');
+    seg.className='seg';
+    seg.style.width = Math.max(1,w)+'%';
+    seg.style.background = d.color;
+    seg.style.color='#fff';
+    seg.innerHTML = `<div style="padding:0 10px;text-align:center;"><div><b>${d[labelKey]}</b></div><small>${w.toFixed(1)}%</small></div>`;
+    wrap.appendChild(seg);
+  });
+  box.appendChild(wrap);
+}
+
+function recalcAll(){
+  const data = readData();
+  renderTotals(data);
+  renderTreemap('mapClientsNow', data, Math.max(1, sum(data.map(d=>d.clients))), 'name', 'clients');
+  renderTreemap('mapMoneyNow', data, Math.max(1, sum(data.map(d=>d.revenue))), 'name', 'revenue');
+}
+
+document.addEventListener('DOMContentLoaded', recalcAll);
+</script>
+</body>
+</html>
